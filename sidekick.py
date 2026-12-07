@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from langgraph.prebuilt import ToolNode
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import MemorySaver
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
 from sidekick_tools import playwright_tools, other_tools
 from session_manager import cleanup_session_dir, list_session_files
@@ -15,6 +15,7 @@ import asyncio
 import os
 import html
 import re
+import traceback
 from datetime import datetime
 
 # Load environment from root folder
@@ -352,7 +353,7 @@ class Sidekick:
         """Stream live execution progress as an async generator of HTML log updates."""
         config = {
             "configurable": {"thread_id": self.sidekick_id},
-            "recursion_limit": 45
+            "recursion_limit": 60
         }
 
         state = {
@@ -457,12 +458,21 @@ class Sidekick:
 
         except Exception as e:
             error_str = str(e)
+            print(f"[Sidekick] Exception during run_superstep_stream: {error_str}", flush=True)
+            traceback.print_exc()
             try:
                 snapshot = self.graph.get_state(config)
                 snap_messages = snapshot.values.get("messages", [])
                 for msg in reversed(snap_messages):
+                    if isinstance(msg, (HumanMessage, ToolMessage)):
+                        continue
                     msg_content = msg.content if hasattr(msg, "content") else str(msg)
-                    if msg_content and not isinstance(msg, HumanMessage) and len(str(msg_content).strip()) > 10:
+                    text_val = extract_text(msg_content).strip()
+                    if text_val.startswith("Evaluator Feedback on this answer:"):
+                        if not feedback_raw:
+                            feedback_raw = text_val
+                        continue
+                    if text_val and len(text_val) > 10:
                         reply_raw = msg_content
                         break
             except Exception:
@@ -470,14 +480,14 @@ class Sidekick:
 
             if not reply_raw:
                 if "Recursion limit" in error_str:
-                    reply_raw = "Task completed research and deliverable generation. Please check the session deliverables below for the generated Excel and PDF reports."
+                    reply_raw = "Task reached the maximum step limit. Please check the session deliverables below for any generated files."
                 else:
                     reply_raw = f"An issue occurred during task execution: {error_str}"
 
             if "Recursion limit" in error_str:
-                feedback_raw = "Deliverables generated successfully. Process completed at maximum safety steps."
+                feedback_raw = "Process stopped at maximum safety steps (recursion limit reached)."
             else:
-                feedback_raw = "Execution completed with exceptions."
+                feedback_raw = f"Execution stopped with exception: {error_str}"
 
         reply_text = extract_text(reply_raw)
         feedback_text = extract_text(feedback_raw).replace('Evaluator Feedback on this answer: ', '')
