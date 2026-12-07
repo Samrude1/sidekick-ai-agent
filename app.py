@@ -146,6 +146,119 @@ footer {
     white-space: pre-wrap;
 }
 
+.log-content.markdown-body {
+    white-space: normal;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4 {
+    color: #111827;
+    font-weight: 700;
+    margin: 14px 0 6px 0;
+    line-height: 1.35;
+}
+
+.markdown-body h1 { font-size: 1.25rem; }
+.markdown-body h2 { font-size: 1.12rem; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; }
+.markdown-body h3 { font-size: 1.02rem; }
+.markdown-body h4 { font-size: 0.96rem; color: #374151; }
+
+.markdown-body p {
+    margin: 6px 0;
+    color: #1f2937;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+    margin: 6px 0 10px 0;
+    padding-left: 22px;
+}
+
+.markdown-body li {
+    margin: 4px 0;
+    line-height: 1.55;
+}
+
+.markdown-body code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85em;
+    background: #f3f4f6;
+    color: #111827;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid #e5e7eb;
+}
+
+.markdown-body hr {
+    border: none;
+    border-top: 1px solid #e5e7eb;
+    margin: 14px 0;
+}
+
+.markdown-body table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 0.88rem;
+}
+
+.markdown-body th,
+.markdown-body td {
+    border: 1px solid #e5e7eb;
+    padding: 7px 10px;
+    text-align: left;
+}
+
+.markdown-body th {
+    background: #f9fafb;
+    font-weight: 600;
+    color: #111827;
+}
+
+.live-status-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 10px 14px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    color: #1e293b;
+    font-size: 0.88rem;
+    font-weight: 500;
+}
+
+.live-spinner {
+    width: 16px;
+    height: 16px;
+    border: 2.5px solid #cbd5e1;
+    border-top-color: #111827;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    flex-shrink: 0;
+}
+
+.live-pulse-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #10b981;
+    animation: pulseGlow 1.4s ease-in-out infinite;
+    flex-shrink: 0;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes pulseGlow {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.8); }
+}
+
 .feedback-box {
     font-style: italic;
     color: #065f46;

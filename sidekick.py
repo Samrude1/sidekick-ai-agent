@@ -14,6 +14,7 @@ import uuid
 import asyncio
 import os
 import html
+import re
 from datetime import datetime
 
 # Load environment from root folder
@@ -59,6 +60,115 @@ def extract_text(content: Any) -> str:
                 texts.append(part)
         return ' '.join(texts) if texts else str(content)
     return str(content)
+
+
+def _format_inline_md(text: str) -> str:
+    """Format inline markdown (code, bold, italic) on already HTML-escaped text."""
+    parts = re.split(r"(`[^`]+`)", text)
+    formatted = []
+    for part in parts:
+        if part.startswith("`") and part.endswith("`") and len(part) >= 2:
+            formatted.append(f"<code>{part[1:-1]}</code>")
+        else:
+            part = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", part)
+            part = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<em>\1</em>", part)
+            formatted.append(part)
+    return "".join(formatted)
+
+
+def render_markdown_safe(text: str) -> str:
+    """Convert markdown text into clean, XSS-safe HTML."""
+    escaped = html.escape(str(text or ""), quote=True)
+    lines = escaped.splitlines()
+    out: List[str] = []
+    in_ul = False
+    in_ol = False
+    table_rows: List[List[str]] = []
+
+    def close_lists() -> None:
+        nonlocal in_ul, in_ol
+        if in_ul:
+            out.append("</ul>")
+            in_ul = False
+        if in_ol:
+            out.append("</ol>")
+            in_ol = False
+
+    def flush_table() -> None:
+        nonlocal table_rows
+        if not table_rows:
+            return
+        out.append("<table>")
+        has_sep = len(table_rows) >= 2 and all(
+            re.fullmatch(r":?-{2,}:?", cell) for cell in table_rows[1]
+        )
+        if has_sep:
+            out.append("<thead><tr>" + "".join(f"<th>{_format_inline_md(c)}</th>" for c in table_rows[0]) + "</tr></thead>")
+            body_rows = table_rows[2:]
+        else:
+            body_rows = table_rows
+        if body_rows:
+            out.append("<tbody>")
+            for row in body_rows:
+                out.append("<tr>" + "".join(f"<td>{_format_inline_md(c)}</td>" for c in row) + "</tr>")
+            out.append("</tbody>")
+        out.append("</table>")
+        table_rows = []
+
+    for raw_line in lines:
+        stripped = raw_line.strip()
+
+        if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
+            close_lists()
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            table_rows.append(cells)
+            continue
+        flush_table()
+
+        if not stripped:
+            close_lists()
+            continue
+
+        if re.fullmatch(r"(-{3,}|\*{3,}|_{3,})", stripped):
+            close_lists()
+            out.append("<hr>")
+            continue
+
+        heading_match = re.match(r"^(#{1,4})\s+(.+)$", stripped)
+        if heading_match:
+            close_lists()
+            level = len(heading_match.group(1))
+            out.append(f"<h{level}>{_format_inline_md(heading_match.group(2))}</h{level}>")
+            continue
+
+        ul_match = re.match(r"^[-*]\s+(.+)$", stripped)
+        if ul_match:
+            if in_ol:
+                out.append("</ol>")
+                in_ol = False
+            if not in_ul:
+                out.append("<ul>")
+                in_ul = True
+            out.append(f"<li>{_format_inline_md(ul_match.group(1))}</li>")
+            continue
+
+        ol_match = re.match(r"^\d+\.\s+(.+)$", stripped)
+        if ol_match:
+            if in_ul:
+                out.append("</ul>")
+                in_ul = False
+            if not in_ol:
+                out.append("<ol>")
+                in_ol = True
+            out.append(f"<li>{_format_inline_md(ol_match.group(1))}</li>")
+            continue
+
+        close_lists()
+        out.append(f"<p>{_format_inline_md(stripped)}</p>")
+
+    flush_table()
+    close_lists()
+    return "\n".join(out)
 
 
 class Sidekick:
@@ -268,9 +378,13 @@ class Sidekick:
         """
 
         progress_steps = ["🚀 Starting autonomous task execution..."]
+        start_time = datetime.now()
+        active_phase = "Agent is analyzing request..."
 
         def render_progress() -> str:
+            elapsed = int((datetime.now() - start_time).total_seconds())
             steps_html = "<br>".join(html.escape(step, quote=True) for step in progress_steps)
+            safe_phase = html.escape(active_phase, quote=True)
             return base_history + user_block + f"""
         <div class="log-entry">
             <div class="log-header">
@@ -278,6 +392,11 @@ class Sidekick:
                 <span class="log-role role-agent">SIDEKICK LIVE PROGRESS</span>
             </div>
             <div class="log-content">{steps_html}</div>
+            <div class="live-status-bar">
+                <div class="live-spinner"></div>
+                <div class="live-pulse-dot"></div>
+                <span>{safe_phase} ({elapsed}s elapsed)</span>
+            </div>
         </div>
         """
 
@@ -297,13 +416,16 @@ class Sidekick:
                             if tool_calls:
                                 tool_names = ", ".join(tc.get("name", "tool") for tc in tool_calls)
                                 progress_steps.append(f"🔧 Invoking tools: {tool_names}")
+                                active_phase = f"Running tools: {tool_names}..."
                             else:
                                 content = last_msg.content if hasattr(last_msg, "content") else last_msg.get("content", "")
                                 if content:
                                     reply_raw = content
                                 progress_steps.append("📝 Drafted response, sending to evaluator...")
+                                active_phase = "Evaluator reviewing deliverables..."
                     elif node_name == "tools":
                         progress_steps.append("✅ Tool execution completed.")
+                        active_phase = "Synthesizing results and planning next step..."
                     elif node_name == "evaluator":
                         msgs = node_output.get("messages", [])
                         if msgs:
@@ -311,10 +433,13 @@ class Sidekick:
                             feedback_raw = last_msg.content if hasattr(last_msg, "content") else last_msg.get("content", "")
                         if node_output.get("success_criteria_met"):
                             progress_steps.append("🎯 Evaluator approved deliverables.")
+                            active_phase = "Finalizing report..."
                         elif node_output.get("user_input_needed"):
                             progress_steps.append("❓ Clarification requested from user.")
+                            active_phase = "Preparing question for user..."
                         else:
                             progress_steps.append("🔄 Evaluator requested refinement; continuing...")
+                            active_phase = "Refining deliverables based on feedback..."
 
                 yield render_progress()
 
@@ -357,8 +482,8 @@ class Sidekick:
         reply_text = extract_text(reply_raw)
         feedback_text = extract_text(feedback_raw).replace('Evaluator Feedback on this answer: ', '')
 
-        safe_reply = html.escape(str(reply_text), quote=True)
-        safe_feedback = html.escape(str(feedback_text), quote=True)
+        safe_reply = render_markdown_safe(reply_text)
+        safe_feedback = render_markdown_safe(feedback_text)
         end_time = datetime.now().strftime("%H:%M:%S")
 
         final_block = user_block + f"""
@@ -367,7 +492,7 @@ class Sidekick:
                 <span class="log-time">[{end_time}]</span>
                 <span class="log-role role-agent">SIDEKICK WORKER</span>
             </div>
-            <div class="log-content">{safe_reply}</div>
+            <div class="log-content markdown-body">{safe_reply}</div>
         </div>
         
         <div class="log-entry">
@@ -375,7 +500,7 @@ class Sidekick:
                 <span class="log-time">[{end_time}]</span>
                 <span class="log-role role-eval">EVALUATOR FEEDBACK</span>
             </div>
-            <div class="log-content feedback-box">{safe_feedback}</div>
+            <div class="log-content markdown-body feedback-box">{safe_feedback}</div>
         </div>
         """
 
