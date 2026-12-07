@@ -195,7 +195,7 @@ class Sidekick:
             model="anthropic/claude-haiku-4.5", 
             api_key=openrouter_api_key,
             base_url="https://openrouter.ai/api/v1",
-            max_tokens=4096,
+            max_tokens=8192,
             max_retries=6,
             timeout=300
         )
@@ -335,7 +335,7 @@ class Sidekick:
         graph_builder = StateGraph(State)
 
         graph_builder.add_node("worker", self.worker)
-        graph_builder.add_node("tools", ToolNode(tools=self.tools))
+        graph_builder.add_node("tools", ToolNode(tools=self.tools, handle_tool_errors=True))
         graph_builder.add_node("evaluator", self.evaluator)
 
         graph_builder.add_conditional_edges(

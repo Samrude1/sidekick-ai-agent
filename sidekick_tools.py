@@ -18,6 +18,7 @@ import itertools
 import ipaddress
 import socket
 import urllib.parse
+from typing import Any, Dict, List, Optional, Union
 from langchain_core.tools import Tool, StructuredTool
 from pydantic import BaseModel, Field
 from langchain_community.tools.wikipedia.tool import WikipediaQueryRun
@@ -762,49 +763,97 @@ def create_powerpoint_deck(title: str, subtitle: str, slides_json: str, filename
         return f"Error generating PowerPoint presentation: {e}"
 
 
+class PushNotificationInput(BaseModel):
+    text: str = Field(default="Task completed.", description="Notification text message to send.")
+
+
+class SearchInput(BaseModel):
+    query: str = Field(default="", description="Search query string for Google search.")
+
+
+class PythonReplInput(BaseModel):
+    code: str = Field(default="", description="Python code to execute. Use print(...) to output results.")
+    query: Optional[str] = Field(default="", description="Optional alias for Python code to execute.")
+
+
 class ExcelReportInput(BaseModel):
-    data_json: str = Field(description="JSON array of objects representing rows (e.g. '[{\"Company\": \"A\", \"Pricing\": \"$50\", \"Score\": 95}]') or a pipe-separated table string.")
+    data_json: Union[str, List[Any], Dict[str, Any]] = Field(
+        default="[]",
+        description="JSON array of objects representing rows (e.g. '[{\"Company\": \"A\", \"Pricing\": \"$50\", \"Score\": 95}]') or a pipe-separated table string."
+    )
     filename: str = Field(default="market_analysis.xlsx", description="Filename for the Excel file, ending with .xlsx.")
 
 
 class ExecutivePdfInput(BaseModel):
-    title: str = Field(description="Title of the Executive Brief.")
-    summary: str = Field(description="Executive Summary takeaway paragraph.")
-    sections_json: str = Field(default="[]", description="JSON array of objects with keys 'heading', 'text', and optional 'table'.")
+    title: str = Field(default="Executive Intelligence Brief", description="Title of the Executive Brief.")
+    summary: str = Field(default="", description="Executive Summary takeaway paragraph.")
+    sections_json: Union[str, List[Any], Dict[str, Any]] = Field(
+        default="[]",
+        description="JSON array of objects with keys 'heading', 'text', and optional 'table'."
+    )
     filename: str = Field(default="executive_brief.pdf", description="Filename for the PDF file, ending with .pdf.")
 
 
 class PowerPointDeckInput(BaseModel):
-    title: str = Field(description="Title of the Executive PowerPoint Presentation.")
+    title: str = Field(default="Executive Presentation", description="Title of the Executive PowerPoint Presentation.")
     subtitle: str = Field(default="Strategic Executive Briefing", description="Subtitle of the presentation.")
-    slides_json: str = Field(description="JSON array of slide objects. Each object can have 'title', 'category', 'cards' (list of card objects with 'title', 'subtitle', 'points', 'highlight'), 'bullets' (list of bullet strings), and optional 'takeaway' (string).")
+    slides_json: Union[str, List[Any], Dict[str, Any]] = Field(
+        default="[]",
+        description="JSON array of slide objects. Each object can have 'title', 'category', 'cards' (list of card objects with 'title', 'subtitle', 'points', 'highlight'), 'bullets' (list of bullet strings), and optional 'takeaway' (string)."
+    )
     filename: str = Field(default="executive_presentation.pptx", description="Filename for the PowerPoint presentation, ending with .pptx.")
 
 
+def _normalize_json_arg(val: Union[str, List[Any], Dict[str, Any]]) -> str:
+    if isinstance(val, (list, dict)):
+        return json.dumps(val)
+    return str(val) if val is not None else "[]"
+
+
 async def other_tools(session_id: str = "default"):
-    push_tool = Tool(
-        name="send_push_notification", 
-        func=push, 
-        description="Use this tool when you want to send a push notification alert when a task is completed."
+    def push_tool_fn(text: str = "Task completed.") -> str:
+        return push(text or "Task completed.")
+
+    push_tool = StructuredTool.from_function(
+        func=push_tool_fn,
+        name="send_push_notification",
+        description="Use this tool when you want to send a push notification alert when a task is completed.",
+        args_schema=PushNotificationInput,
     )
-    
-    tool_search = Tool(
+
+    def search_tool_fn(query: str = "") -> str:
+        if not query or not str(query).strip():
+            return "Error: Empty search query provided. Please pass a non-empty 'query' string."
+        try:
+            return serp.run(str(query).strip())
+        except Exception as e:
+            return f"Search error: {e}"
+
+    tool_search = StructuredTool.from_function(
+        func=search_tool_fn,
         name="search",
-        func=serp.run,
-        description="Use this tool when you want to get current search results from Google."
+        description="Use this tool when you want to get current search results from Google.",
+        args_schema=SearchInput,
     )
 
     wikipedia = WikipediaAPIWrapper()
     wiki_tool = WikipediaQueryRun(api_wrapper=wikipedia)
 
-    python_repl = Tool(
+    def python_repl_fn(code: str = "", query: Optional[str] = "") -> str:
+        snippet = (code or query or "").strip()
+        if not snippet:
+            return "Error: No Python code provided. Pass your Python code in the 'code' argument."
+        return run_safe_python_code(snippet)
+
+    python_repl = StructuredTool.from_function(
+        func=python_repl_fn,
         name="python_repl",
-        func=run_safe_python_code,
-        description="A sandboxed Python REPL with pandas, math, statistics, and regex. Use this to execute data processing, statistical calculations, or algorithms. Use print(...) to output results."
+        description="A sandboxed Python REPL with pandas, math, statistics, and regex. Use this to execute data processing, statistical calculations, or algorithms. Pass Python code in 'code' and use print(...) to output results.",
+        args_schema=PythonReplInput,
     )
 
-    def excel_tool_fn(data_json: str, filename: str = "market_analysis.xlsx") -> str:
-        return create_excel_report(data_json, filename, session_id=session_id)
+    def excel_tool_fn(data_json: Union[str, List[Any], Dict[str, Any]] = "[]", filename: str = "market_analysis.xlsx") -> str:
+        return create_excel_report(_normalize_json_arg(data_json), filename, session_id=session_id)
 
     excel_tool = StructuredTool.from_function(
         func=excel_tool_fn,
@@ -813,8 +862,13 @@ async def other_tools(session_id: str = "default"):
         args_schema=ExcelReportInput
     )
 
-    def pdf_tool_fn(title: str, summary: str, sections_json: str = "[]", filename: str = "executive_brief.pdf") -> str:
-        return create_executive_pdf(title, summary, sections_json, filename, session_id=session_id)
+    def pdf_tool_fn(
+        title: str = "Executive Intelligence Brief",
+        summary: str = "",
+        sections_json: Union[str, List[Any], Dict[str, Any]] = "[]",
+        filename: str = "executive_brief.pdf",
+    ) -> str:
+        return create_executive_pdf(title, summary, _normalize_json_arg(sections_json), filename, session_id=session_id)
 
     pdf_tool = StructuredTool.from_function(
         func=pdf_tool_fn,
@@ -823,8 +877,13 @@ async def other_tools(session_id: str = "default"):
         args_schema=ExecutivePdfInput
     )
 
-    def pptx_tool_fn(title: str, subtitle: str = "Strategic Executive Briefing", slides_json: str = "[]", filename: str = "executive_presentation.pptx") -> str:
-        return create_powerpoint_deck(title, subtitle, slides_json, filename, session_id=session_id)
+    def pptx_tool_fn(
+        title: str = "Executive Presentation",
+        subtitle: str = "Strategic Executive Briefing",
+        slides_json: Union[str, List[Any], Dict[str, Any]] = "[]",
+        filename: str = "executive_presentation.pptx",
+    ) -> str:
+        return create_powerpoint_deck(title, subtitle, _normalize_json_arg(slides_json), filename, session_id=session_id)
 
     pptx_tool = StructuredTool.from_function(
         func=pptx_tool_fn,
