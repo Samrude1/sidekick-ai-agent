@@ -2,12 +2,8 @@ import gradio as gr
 import os
 import sys
 
-# Force line buffering so container logs show stdout immediately
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(line_buffering=True)
-
 from sidekick import Sidekick
-from session_manager import cleanup_all_stale_sessions, list_session_files, cleanup_session_dir
+from session_manager import cleanup_all_stale_sessions, list_session_files, cleanup_session_dir, _safe_log
 
 # Purge any leftover temporary session files on server start
 cleanup_all_stale_sessions()
@@ -41,11 +37,11 @@ async def reset(sidekick: Sidekick = None):
 def free_resources(sidekick: Sidekick) -> None:
     """Gracefully free browser and background resources when the session is discarded."""
     if sidekick:
-        print("Cleaning up agent resources...")
+        _safe_log("Cleaning up agent resources...")
         try:
             sidekick.cleanup()
         except Exception as e:
-            print(f"Exception during cleanup: {e}")
+            _safe_log(f"Exception during cleanup: {e}")
 
 
 

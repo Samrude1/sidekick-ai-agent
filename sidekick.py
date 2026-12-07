@@ -9,7 +9,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
 from sidekick_tools import playwright_tools, other_tools
-from session_manager import cleanup_session_dir, list_session_files
+from session_manager import cleanup_session_dir, list_session_files, _safe_log
 import uuid
 import asyncio
 import os
@@ -458,8 +458,8 @@ class Sidekick:
 
         except Exception as e:
             error_str = str(e)
-            print(f"[Sidekick] Exception during run_superstep_stream: {error_str}", flush=True)
-            traceback.print_exc()
+            _safe_log(f"[Sidekick] Exception during run_superstep_stream: {error_str}")
+            _safe_log(traceback.format_exc())
             try:
                 snapshot = self.graph.get_state(config)
                 snap_messages = snapshot.values.get("messages", [])
@@ -525,15 +525,18 @@ class Sidekick:
 
     def cleanup(self):
         cleanup_session_dir(self.sidekick_id)
-        if self.browser:
+        browser = self.browser
+        playwright = self.playwright
+        self.browser = None
+        self.playwright = None
+        if browser or playwright:
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(self.browser.close())
-                if self.playwright:
-                    loop.create_task(self.playwright.stop())
+                if browser:
+                    loop.create_task(browser.close())
+                if playwright:
+                    loop.create_task(playwright.stop())
             except RuntimeError:
-                asyncio.run(self.browser.close())
-                if self.playwright:
-                    asyncio.run(self.playwright.stop())
+                pass
 
 

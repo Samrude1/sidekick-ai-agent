@@ -1,7 +1,20 @@
 import os
 import shutil
 import glob
+import sys
 from typing import List
+
+
+def _safe_log(msg: str) -> None:
+    """Write a log line without failing if stdout has been closed."""
+    for stream in (sys.stdout, sys.__stdout__):
+        if stream is not None and not getattr(stream, "closed", False):
+            try:
+                stream.write(f"{msg}\n")
+                stream.flush()
+                return
+            except Exception:
+                continue
 
 BASE_REPORTS_DIR = os.path.join(os.path.dirname(__file__), "sandbox", "reports")
 
@@ -30,9 +43,9 @@ def cleanup_session_dir(session_id: str) -> None:
     if os.path.exists(session_dir):
         try:
             shutil.rmtree(session_dir, ignore_errors=True)
-            print(f"Purged ephemeral session artifacts for {safe_session_id}")
+            _safe_log(f"Purged ephemeral session artifacts for {safe_session_id}")
         except Exception as e:
-            print(f"Error cleaning session artifacts: {e}")
+            _safe_log(f"Error cleaning session artifacts: {e}")
 
 
 def list_session_files(session_id: str) -> List[str]:
@@ -59,4 +72,4 @@ def cleanup_all_stale_sessions() -> None:
             if os.path.isdir(item_path):
                 shutil.rmtree(item_path, ignore_errors=True)
     except Exception as e:
-        print(f"Startup cleanup note: {e}")
+        _safe_log(f"Startup cleanup note: {e}")

@@ -78,7 +78,10 @@ def is_safe_url(url: str) -> tuple[bool, str]:
 
 async def playwright_tools():
     playwright = await async_playwright().start()
-    browser = await playwright.chromium.launch(headless=True)
+    browser = await playwright.chromium.launch(
+        headless=True,
+        args=["--no-sandbox", "--disable-dev-shm-usage"],
+    )
     toolkit = PlayWrightBrowserToolkit.from_browser(async_browser=browser)
     tools = toolkit.get_tools()
 
@@ -254,15 +257,20 @@ def run_safe_python_code(query: str) -> str:
     if not is_safe:
         return error_msg
 
+    buffer = io.StringIO()
+
+    def _sandbox_print(*args, **kwargs):
+        kwargs["file"] = buffer
+        print(*args, **kwargs)
+
+    safe_builtins = {**SAFE_BUILTINS, "print": _sandbox_print}
     namespace = {
-        "__builtins__": SAFE_BUILTINS,
+        "__builtins__": safe_builtins,
         **ALLOWED_MODULES
     }
 
-    buffer = io.StringIO()
     try:
-        with contextlib.redirect_stdout(buffer):
-            exec(code, namespace, namespace)
+        exec(code, namespace, namespace)
         output = buffer.getvalue()
         return output if output else "Code executed successfully (no output produced. Remember to use print() if you need to see a result)."
     except Exception as e:
