@@ -21,12 +21,12 @@ async def setup() -> Sidekick:
 
 
 async def process_message(sidekick: Sidekick, message: str, success_criteria: str, history: str):
-    """Execute a superstep against the Sidekick agent, update logs, and list generated downloadable files."""
+    """Stream superstep progress to the Sidekick UI, updating logs and downloadable deliverables."""
     if not sidekick:
         sidekick = await setup()
-    results = await sidekick.run_superstep(message, success_criteria, history)
-    files = list_session_files(sidekick.sidekick_id)
-    return results, files, sidekick
+    async for results in sidekick.run_superstep_stream(message, success_criteria, history):
+        files = list_session_files(sidekick.sidekick_id)
+        yield results, files, sidekick
 
 
 async def reset(sidekick: Sidekick = None):
@@ -497,18 +497,18 @@ with gr.Blocks(title="Sidekick AI", theme=gr.themes.Base(primary_hue="slate", ne
     preset_btn_2.click(load_preset_2, [], [message, success_criteria])
     preset_btn_3.click(load_preset_3, [], [message, success_criteria])
 
-    ui.load(setup, [], [sidekick], api_name=False)
+    ui.load(setup, [], [sidekick])
     
     message.submit(
-        process_message, [sidekick, message, success_criteria, log_window], [log_window, download_files, sidekick], api_name=False
+        process_message, [sidekick, message, success_criteria, log_window], [log_window, download_files, sidekick]
     )
     success_criteria.submit(
-        process_message, [sidekick, message, success_criteria, log_window], [log_window, download_files, sidekick], api_name=False
+        process_message, [sidekick, message, success_criteria, log_window], [log_window, download_files, sidekick]
     )
     go_button.click(
-        process_message, [sidekick, message, success_criteria, log_window], [log_window, download_files, sidekick], api_name=False
+        process_message, [sidekick, message, success_criteria, log_window], [log_window, download_files, sidekick]
     )
-    reset_button.click(reset, [sidekick], [message, success_criteria, log_window, download_files, sidekick], api_name=False)
+    reset_button.click(reset, [sidekick], [message, success_criteria, log_window, download_files, sidekick])
 
 
 if __name__ == "__main__":

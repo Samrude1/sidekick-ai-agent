@@ -238,10 +238,11 @@ class Sidekick:
 
         self.graph = graph_builder.compile(checkpointer=self.memory)
 
-    async def run_superstep(self, message: str, success_criteria: Optional[str], history: Optional[str]) -> str:
+    async def run_superstep_stream(self, message: str, success_criteria: Optional[str], history: Optional[str]):
+        """Stream live execution progress as an async generator of HTML log updates."""
         config = {
             "configurable": {"thread_id": self.sidekick_id},
-            "recursion_limit": 45 
+            "recursion_limit": 45
         }
 
         state = {
@@ -251,25 +252,86 @@ class Sidekick:
             "success_criteria_met": False,
             "user_input_needed": False,
         }
-        
+
+        base_history = history or ""
+        safe_message = html.escape(str(message), quote=True)
+        timestamp = datetime.now().strftime("%H:%M:%S")
+
+        user_block = f"""
+        <div class="log-entry">
+            <div class="log-header">
+                <span class="log-time">[{timestamp}]</span>
+                <span class="log-role role-user">USER REQUEST</span>
+            </div>
+            <div class="log-content">{safe_message}</div>
+        </div>
+        """
+
+        progress_steps = ["🚀 Starting autonomous task execution..."]
+
+        def render_progress() -> str:
+            steps_html = "<br>".join(html.escape(step, quote=True) for step in progress_steps)
+            return base_history + user_block + f"""
+        <div class="log-entry">
+            <div class="log-header">
+                <span class="log-time">[{datetime.now().strftime("%H:%M:%S")}]</span>
+                <span class="log-role role-agent">SIDEKICK LIVE PROGRESS</span>
+            </div>
+            <div class="log-content">{steps_html}</div>
+        </div>
+        """
+
+        yield render_progress()
+
         reply_raw = ""
         feedback_raw = ""
-        
+
         try:
-            result = await self.graph.ainvoke(state, config=config)
-            messages_list = result.get("messages", [])
-            if len(messages_list) >= 2:
-                reply_raw = messages_list[-2].content if hasattr(messages_list[-2], "content") else messages_list[-2].get("content", "")
-                feedback_raw = messages_list[-1].content if hasattr(messages_list[-1], "content") else messages_list[-1].get("content", "")
-            elif len(messages_list) == 1:
-                reply_raw = messages_list[-1].content if hasattr(messages_list[-1], "content") else messages_list[-1].get("content", "")
+            async for chunk in self.graph.astream(state, config=config, stream_mode="updates"):
+                for node_name, node_output in chunk.items():
+                    if node_name == "worker":
+                        msgs = node_output.get("messages", [])
+                        if msgs:
+                            last_msg = msgs[-1]
+                            tool_calls = getattr(last_msg, "tool_calls", None)
+                            if tool_calls:
+                                tool_names = ", ".join(tc.get("name", "tool") for tc in tool_calls)
+                                progress_steps.append(f"🔧 Invoking tools: {tool_names}")
+                            else:
+                                content = last_msg.content if hasattr(last_msg, "content") else last_msg.get("content", "")
+                                if content:
+                                    reply_raw = content
+                                progress_steps.append("📝 Drafted response, sending to evaluator...")
+                    elif node_name == "tools":
+                        progress_steps.append("✅ Tool execution completed.")
+                    elif node_name == "evaluator":
+                        msgs = node_output.get("messages", [])
+                        if msgs:
+                            last_msg = msgs[-1]
+                            feedback_raw = last_msg.content if hasattr(last_msg, "content") else last_msg.get("content", "")
+                        if node_output.get("success_criteria_met"):
+                            progress_steps.append("🎯 Evaluator approved deliverables.")
+                        elif node_output.get("user_input_needed"):
+                            progress_steps.append("❓ Clarification requested from user.")
+                        else:
+                            progress_steps.append("🔄 Evaluator requested refinement; continuing...")
+
+                yield render_progress()
+
+            if not reply_raw:
+                snapshot = self.graph.get_state(config)
+                messages_list = snapshot.values.get("messages", [])
+                if len(messages_list) >= 2:
+                    reply_raw = messages_list[-2].content if hasattr(messages_list[-2], "content") else messages_list[-2].get("content", "")
+                elif len(messages_list) == 1:
+                    reply_raw = messages_list[-1].content if hasattr(messages_list[-1], "content") else messages_list[-1].get("content", "")
+                else:
+                    reply_raw = "No response generated."
+            if not feedback_raw:
                 feedback_raw = "Evaluator feedback completed."
-            else:
-                reply_raw = "No response generated."
-                feedback_raw = "No feedback generated."
+
         except Exception as e:
             error_str = str(e)
-            # Retrieve latest generated messages from graph checkpoint
             try:
                 snapshot = self.graph.get_state(config)
                 snap_messages = snapshot.values.get("messages", [])
@@ -280,13 +342,13 @@ class Sidekick:
                         break
             except Exception:
                 pass
-            
+
             if not reply_raw:
                 if "Recursion limit" in error_str:
                     reply_raw = "Task completed research and deliverable generation. Please check the session deliverables below for the generated Excel and PDF reports."
                 else:
                     reply_raw = f"An issue occurred during task execution: {error_str}"
-            
+
             if "Recursion limit" in error_str:
                 feedback_raw = "Deliverables generated successfully. Process completed at maximum safety steps."
             else:
@@ -294,25 +356,15 @@ class Sidekick:
 
         reply_text = extract_text(reply_raw)
         feedback_text = extract_text(feedback_raw).replace('Evaluator Feedback on this answer: ', '')
-        
-        # Build the PROFESSIONAL HTML LOGS with XSS prevention
-        safe_message = html.escape(str(message), quote=True)
+
         safe_reply = html.escape(str(reply_text), quote=True)
         safe_feedback = html.escape(str(feedback_text), quote=True)
-        timestamp = datetime.now().strftime("%H:%M:%S")
-        
-        new_block = f"""
+        end_time = datetime.now().strftime("%H:%M:%S")
+
+        final_block = user_block + f"""
         <div class="log-entry">
             <div class="log-header">
-                <span class="log-time">[{timestamp}]</span>
-                <span class="log-role role-user">USER REQUEST</span>
-            </div>
-            <div class="log-content">{safe_message}</div>
-        </div>
-        
-        <div class="log-entry">
-            <div class="log-header">
-                <span class="log-time">[{timestamp}]</span>
+                <span class="log-time">[{end_time}]</span>
                 <span class="log-role role-agent">SIDEKICK WORKER</span>
             </div>
             <div class="log-content">{safe_reply}</div>
@@ -320,15 +372,21 @@ class Sidekick:
         
         <div class="log-entry">
             <div class="log-header">
-                <span class="log-time">[{timestamp}]</span>
+                <span class="log-time">[{end_time}]</span>
                 <span class="log-role role-eval">EVALUATOR FEEDBACK</span>
             </div>
             <div class="log-content feedback-box">{safe_feedback}</div>
         </div>
         """
-        
-        updated_history = (history or "") + new_block
-        return updated_history
+
+        yield base_history + final_block
+
+    async def run_superstep(self, message: str, success_criteria: Optional[str], history: Optional[str]) -> str:
+        """Execute a full superstep and return the final HTML log output."""
+        final_html = history or ""
+        async for html_chunk in self.run_superstep_stream(message, success_criteria, history):
+            final_html = html_chunk
+        return final_html
 
     def cleanup(self):
         cleanup_session_dir(self.sidekick_id)
